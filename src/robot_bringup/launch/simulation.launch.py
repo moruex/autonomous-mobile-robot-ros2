@@ -1,14 +1,26 @@
-
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription, TimerAction
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, TimerAction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import Command, PathJoinSubstitution
+from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
 
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
 def generate_launch_description():
+
+    world_arg = DeclareLaunchArgument(
+        'world',
+        default_value='empty_world.sdf',
+        description='World file name in robot_bringup/worlds'
+    )
+
+    use_sim_time_arg = DeclareLaunchArgument(
+        'use_sim_time',
+        default_value='true',
+        description='Use simulation (Gazebo) clock if true'
+    )
 
     gazebo_launch = PathJoinSubstitution([
         FindPackageShare('ros_gz_sim'),
@@ -19,7 +31,7 @@ def generate_launch_description():
     world_file = PathJoinSubstitution([
         FindPackageShare('robot_bringup'),
         'worlds',
-        'empty_world.sdf'
+        LaunchConfiguration('world')
     ])
 
     urdf_file = PathJoinSubstitution([
@@ -32,10 +44,14 @@ def generate_launch_description():
         'robot_description': Command([
             'xacro ',
             urdf_file
-        ])
+        ]),
+        'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)
     }
 
     return LaunchDescription([
+
+        world_arg,
+        use_sim_time_arg,
 
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(gazebo_launch),
@@ -68,4 +84,3 @@ def generate_launch_description():
         )
 
     ])
-
