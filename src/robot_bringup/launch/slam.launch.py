@@ -1,86 +1,20 @@
 import os
+import sys
 
-from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, TimerAction
-from launch.conditions import IfCondition
-from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
-
-from launch_ros.actions import Node
-from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
-
-def _prepare_rviz_shader_overlay(context, *args, **kwargs):
-    overlay_root = '/tmp/rviz_rendering_overlay'
-    pkg_share = os.path.join(overlay_root, 'share', 'rviz_rendering')
-    pkg_index = os.path.join(overlay_root, 'share', 'ament_index', 'resource_index', 'packages')
-    os.makedirs(pkg_index, exist_ok=True)
-    open(os.path.join(pkg_index, 'rviz_rendering'), 'a').close()
-
-    sys_rviz_rendering = get_package_share_directory('rviz_rendering')
-    patched_frag = os.path.join(
-        get_package_share_directory('robot_bringup'),
-        'rviz',
-        'shaders',
-        'indexed_8bit_image.frag'
-    )
-
-    if not os.path.exists(pkg_share):
-        os.makedirs(pkg_share, exist_ok=True)
-        for entry in os.listdir(sys_rviz_rendering):
-            src = os.path.join(sys_rviz_rendering, entry)
-            dst = os.path.join(pkg_share, entry)
-            if entry != 'ogre_media':
-                os.symlink(src, dst)
-        sys_ogre = os.path.join(sys_rviz_rendering, 'ogre_media')
-        dst_ogre = os.path.join(pkg_share, 'ogre_media')
-        os.makedirs(dst_ogre, exist_ok=True)
-        for entry in os.listdir(sys_ogre):
-            src = os.path.join(sys_ogre, entry)
-            dst = os.path.join(dst_ogre, entry)
-            if entry != 'materials':
-                os.symlink(src, dst)
-        sys_mat = os.path.join(sys_ogre, 'materials')
-        dst_mat = os.path.join(dst_ogre, 'materials')
-        os.makedirs(dst_mat, exist_ok=True)
-        for entry in os.listdir(sys_mat):
-            src = os.path.join(sys_mat, entry)
-            dst = os.path.join(dst_mat, entry)
-            if entry != 'glsl120':
-                os.symlink(src, dst)
-        sys_glsl = os.path.join(sys_mat, 'glsl120')
-        dst_glsl = os.path.join(dst_mat, 'glsl120')
-        os.makedirs(dst_glsl, exist_ok=True)
-        for entry in os.listdir(sys_glsl):
-            src = os.path.join(sys_glsl, entry)
-            dst = os.path.join(dst_glsl, entry)
-            if entry == 'indexed_8bit_image.frag':
-                os.symlink(patched_frag, dst)
-            else:
-                os.symlink(src, dst)
-
-    orig_ament = os.environ.get('AMENT_PREFIX_PATH', '')
-    new_ament = f'{overlay_root}:{orig_ament}' if orig_ament else overlay_root
-    use_sim_time_bool = ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)
-
-    return [
-        Node(
-            package='rviz2',
-            executable='rviz2',
-            name='rviz2',
-            arguments=['-d', LaunchConfiguration('rviz_config')],
-            parameters=[{'use_sim_time': use_sim_time_bool}],
-            additional_env={'AMENT_PREFIX_PATH': new_ament},
-            condition=IfCondition(LaunchConfiguration('use_rviz')),
-            output='screen'
-        )
-    ]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bringup_common import (  # noqa: E402
+    build_rviz_action,
+    build_sim_and_bridge,
+    build_slam_actions,
+)
 
 
 def generate_launch_description():
-
     world_arg = DeclareLaunchArgument(
         'world',
         default_value='slam_world.sdf',
@@ -91,6 +25,42 @@ def generate_launch_description():
         'use_sim_time',
         default_value='true',
         description='Use simulation (Gazebo) clock if true'
+    )
+
+    use_camera_arg = DeclareLaunchArgument(
+        'use_camera',
+        default_value='true',
+        description='Enable front RGB camera and ROS 2 image bridge if true'
+    )
+
+    camera_width_arg = DeclareLaunchArgument(
+        'camera_width',
+        default_value='480',
+        description='Camera image width in pixels'
+    )
+
+    camera_height_arg = DeclareLaunchArgument(
+        'camera_height',
+        default_value='360',
+        description='Camera image height in pixels'
+    )
+
+    camera_fps_arg = DeclareLaunchArgument(
+        'camera_fps',
+        default_value='30',
+        description='Camera sensor target update rate in Hz (sim time)'
+    )
+
+    camera_visualize_arg = DeclareLaunchArgument(
+        'camera_visualize',
+        default_value='false',
+        description='Visualize camera frustum in Gazebo GUI if true'
+    )
+
+    headless_arg = DeclareLaunchArgument(
+        'headless',
+        default_value='false',
+        description='Run Gazebo server headless (-s) without Gazebo GUI if true'
     )
 
     slam_params_arg = DeclareLaunchArgument(
@@ -119,67 +89,37 @@ def generate_launch_description():
         description='Full path to RViz config file'
     )
 
-    simulation_launch = PathJoinSubstitution([
-        FindPackageShare('robot_bringup'),
-        'launch',
-        'simulation.launch.py'
-    ])
-
-    slam_toolbox_launch = PathJoinSubstitution([
-        FindPackageShare('slam_toolbox'),
-        'launch',
-        'online_async_launch.py'
-    ])
-
-    use_sim_time_bool = ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)
+    use_sim_time = LaunchConfiguration('use_sim_time')
 
     return LaunchDescription([
         world_arg,
         use_sim_time_arg,
+        use_camera_arg,
+        camera_width_arg,
+        camera_height_arg,
+        camera_fps_arg,
+        camera_visualize_arg,
+        headless_arg,
         slam_params_arg,
         use_rviz_arg,
         rviz_config_arg,
-
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(simulation_launch),
-            launch_arguments={
-                'world': LaunchConfiguration('world'),
-                'use_sim_time': LaunchConfiguration('use_sim_time')
-            }.items()
+        *build_sim_and_bridge(
+            world=LaunchConfiguration('world'),
+            use_sim_time=use_sim_time,
+            use_camera=LaunchConfiguration('use_camera'),
+            camera_width=LaunchConfiguration('camera_width'),
+            camera_height=LaunchConfiguration('camera_height'),
+            camera_fps=LaunchConfiguration('camera_fps'),
+            camera_visualize=LaunchConfiguration('camera_visualize'),
+            headless=LaunchConfiguration('headless'),
         ),
-
-        Node(
-            package='ros_gz_bridge',
-            executable='parameter_bridge',
-            name='ros_gz_bridge',
-            arguments=[
-                '/cmd_vel@geometry_msgs/msg/Twist@gz.msgs.Twist',
-                '/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry',
-                '/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
-                '/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
-                '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock'
-            ],
-            parameters=[{'use_sim_time': use_sim_time_bool}],
-            output='screen'
+        *build_slam_actions(
+            use_sim_time=use_sim_time,
+            slam_params_file=LaunchConfiguration('slam_params_file')
         ),
-
-        TimerAction(
-            period=5.0,
-            actions=[
-                IncludeLaunchDescription(
-                    PythonLaunchDescriptionSource(slam_toolbox_launch),
-                    launch_arguments={
-                        'use_sim_time': LaunchConfiguration('use_sim_time'),
-                        'slam_params_file': LaunchConfiguration('slam_params_file')
-                    }.items()
-                )
-            ]
+        build_rviz_action(
+            use_sim_time=use_sim_time,
+            use_rviz=LaunchConfiguration('use_rviz'),
+            rviz_config=LaunchConfiguration('rviz_config')
         ),
-
-        TimerAction(
-            period=6.0,
-            actions=[
-                OpaqueFunction(function=_prepare_rviz_shader_overlay)
-            ]
-        )
     ])

@@ -1,6 +1,12 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="mobile_robot">
 
+    <xacro:arg name="use_camera" default="true"/>
+    <xacro:arg name="camera_width" default="480"/>
+    <xacro:arg name="camera_height" default="360"/>
+    <xacro:arg name="camera_fps" default="30"/>
+    <xacro:arg name="camera_visualize" default="false"/>
+
     <!-- Robot dimensions -->
     <xacro:property name="chassis_length" value="0.34"/>
     <xacro:property name="chassis_width" value="0.24"/>
@@ -205,6 +211,67 @@
             </lidar>
         </sensor>
     </gazebo>
+
+    <!-- Front RGB Camera -->
+    <xacro:if value="$(arg use_camera)">
+        <link name="camera_link">
+            <visual>
+                <geometry>
+                    <box size="0.03 0.05 0.03"/>
+                </geometry>
+                <material name="dark_gray">
+                    <color rgba="0.15 0.15 0.15 1"/>
+                </material>
+            </visual>
+            <collision>
+                <geometry>
+                    <box size="0.03 0.05 0.03"/>
+                </geometry>
+            </collision>
+            <inertial>
+                <mass value="0.05"/>
+                <inertia ixx="0.000015" ixy="0" ixz="0"
+                         iyy="0.00001" iyz="0" izz="0.000015"/>
+            </inertial>
+        </link>
+
+        <joint name="camera_joint" type="fixed">
+            <parent link="base_link"/>
+            <child link="camera_link"/>
+            <origin xyz="0.16 0 0.055" rpy="0 0 0"/>
+        </joint>
+
+        <link name="camera_optical_frame"/>
+
+        <joint name="camera_optical_joint" type="fixed">
+            <parent link="camera_link"/>
+            <child link="camera_optical_frame"/>
+            <origin xyz="0 0 0" rpy="-1.5707963 0 -1.5707963"/>
+        </joint>
+
+        <gazebo reference="camera_link">
+            <sensor name="camera_sensor" type="camera">
+                <topic>/camera/image_raw</topic>
+                <gz_frame_id>camera_optical_frame</gz_frame_id>
+                <update_rate>$(arg camera_fps)</update_rate>
+                <always_on>true</always_on>
+                <visualize>$(arg camera_visualize)</visualize>
+                <camera>
+                    <camera_info_topic>/camera/camera_info</camera_info_topic>
+                    <horizontal_fov>1.05</horizontal_fov>
+                    <image>
+                        <width>$(arg camera_width)</width>
+                        <height>$(arg camera_height)</height>
+                        <format>R8G8B8</format>
+                    </image>
+                    <clip>
+                        <near>0.1</near>
+                        <far>30.0</far>
+                    </clip>
+                </camera>
+            </sensor>
+        </gazebo>
+    </xacro:if>
 
     <!-- Gazebo Differential Drive Plugin -->
     <gazebo>
