@@ -1,0 +1,17 @@
+/**:
+  ros__parameters:
+    use_sim_time: true
+    model_path: yolo11n.pt
+    device: cuda
+    imgsz: 480
+    half: true
+    conf: 0.35
+    iou: 0.45
+    max_det: 50
+    tracker: bytetrack.yaml
+    publish_debug_image: true
+    debug_image_topic: /yolo/debug_image
+    image_topic: /camera/image_raw
+    detection_topic: /tracked_objects
+    stats_log_interval_sec: 10.0
+    frame_timeout_warn_sec: 5.0
