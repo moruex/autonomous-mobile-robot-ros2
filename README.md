@@ -23,6 +23,7 @@ sudo apt install -y \
   ros-jazzy-navigation2 \
   ros-jazzy-nav2-bringup \
   ros-jazzy-teleop-twist-keyboard \
+  ros-jazzy-vision-msgs \
   ros-jazzy-rqt-image-view
 ```
 
@@ -33,7 +34,7 @@ Every time you open a new Ubuntu/WSL terminal, source ROS 2 and the workspace ov
 ```bash
 cd ~/robot_ws
 source /opt/ros/jazzy/setup.bash
-colcon build --packages-select robot_description robot_bringup
+colcon build --packages-select robot_description robot_bringup robot_perception
 source ~/robot_ws/install/setup.bash
 ```
 
@@ -68,6 +69,14 @@ robot_ws/
 │       └── worlds/
 │           ├── empty_world.sdf
 │           └── slam_world.sdf
+│   └── robot_perception/
+│       ├── config/perception_params.yaml
+│       ├── launch/perception.launch.py
+│       └── robot_perception/
+│           ├── detector_node.py
+│           ├── perception_engine.py
+│           ├── tracker.py
+│           └── visualization.py
 ├── .gitignore
 └── README.md
 ```
@@ -79,6 +88,7 @@ robot_ws/
 - **Unified Launch (`bringup.launch.py`):** Provides a single entry point with mutually exclusive `mode:=slam` and `mode:=navigation` selection so SLAM Toolbox and AMCL can never run concurrently. Also supports overriding `world`, `map`, `params_file`, `slam_params_file`, `rviz_config`, `use_rviz`, `use_camera`, `camera_width`, `camera_height`, `camera_fps`, `camera_visualize`, `headless`, `use_sim_time`, and `autostart`.
 - **RViz Shader Overlay:** Patches OGRE's `indexed_8bit_image.frag` at launch via `AMENT_PREFIX_PATH` so OccupancyGrid and costmap layers render cleanly under WSLg OpenGL 4.5 / GLSL 4.5. Dedicated `rviz/camera.rviz` adds an `Image` display on `/camera/image_raw` without altering `slam.rviz` or `nav2.rviz`.
 - **Navigation2 Stack:** Uses `map_server`, `amcl`, `NavfnPlanner`, `MPPIController` (publishing `/optimal_trajectory`), `behavior_server`, `bt_navigator`, and `waypoint_follower`.
+- **Perception (`robot_perception`):** Standalone YOLO11n + ByteTrack ROS 2 node using latest-frame (`depth=1`) CUDA FP16 inference via `~/.venvs/yolo_ros`, publishing `vision_msgs/msg/Detection2DArray` on `/tracked_objects` and optional annotated `/yolo/debug_image` (see [robot_perception/README.md](src/robot_perception/README.md)).
 
 ## Usage (Ubuntu / WSL Terminal)
 
@@ -178,6 +188,32 @@ To disable the camera sensor and image bridge (LiDAR-only mode):
 ros2 launch robot_bringup bringup.launch.py mode:=navigation use_camera:=false
 ```
 
+### 5. Running YOLO11n + ByteTrack Perception
+
+Start simulation + Nav2 in Terminal 1 (`headless:=true` recommended when running GPU perception concurrently):
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/robot_ws/install/setup.bash
+ros2 launch robot_bringup bringup.launch.py mode:=navigation headless:=true use_rviz:=false
+```
+
+Activate the isolated Python virtual environment (`~/.venvs/yolo_ros`) and launch `robot_perception` in Terminal 2:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/robot_ws/install/setup.bash
+source ~/.venvs/yolo_ros/bin/activate
+ros2 launch robot_perception perception.launch.py
+```
+
+Inspect tracked detections and debug image stream:
+
+```bash
+ros2 topic echo /tracked_objects
+ros2 run rqt_image_view rqt_image_view /yolo/debug_image
+```
+
 ## Camera Performance & Known Limitations
 
 - **Selected Defaults:** `480x360` RGB8 (`4:3` aspect ratio), `camera_fps:=30` (sim-time), `camera_visualize:=false`, `cast_shadows:=false` and `max_step_size:=0.002` in `slam_world.sdf`, with optional `headless:=true/false` (`false` default).
@@ -202,8 +238,8 @@ ros2 launch robot_bringup bringup.launch.py mode:=navigation use_camera:=false
 - [x] SLAM mapping and map serialization (`slam_test_map_v2` 200x199 @ 0.05 m/px)
 - [x] Autonomous navigation with Nav2 (`AMCL`, `NavfnPlanner`, `MPPIController`, `WaypointFollower`)
 - [x] Front RGB camera sensor integrated in Gazebo Harmonic, performance-tuned (`480x360 @ 30 Hz`, `headless` option), and bridged to ROS 2 (`/camera/image_raw`, `/camera/camera_info`, `base_link -> camera_link -> camera_optical_frame`)
-- [ ] Object detection with YOLO *(planned, not yet implemented)*
-- [ ] Multi-object tracking with ByteTrack *(planned, not yet implemented)*
+- [x] Object detection with YOLO (`robot_perception` YOLO11n FP16 on GTX 1650 Ti CUDA)
+- [x] Multi-object tracking with ByteTrack (`bytetrack.yaml` + `lap 0.5.14`, `/tracked_objects` `Detection2DArray`)
 - [ ] Perception-based navigation *(planned, not yet implemented)*
 
 ## Verified Test Results
@@ -219,3 +255,7 @@ All tests below were executed in Ubuntu 24.04 (WSL2) against `slam_world.sdf` an
   - **Goal 2 (`(3.30, -2.50)` obstacle avoidance past `obstacle_box_se`):** `SUCCEEDED` in `62.14 s` wall / `21.62 s` sim (`avg_rtf=0.3479`), AMCL error `0.038 m`, Gazebo error `0.095 m`, AMCL–Gazebo diff `0.077 m`, min LiDAR scan `0.647 m` (no collision), live camera `10.43 FPS` (`648` frames).
   - **3-Waypoint Sequence (`/follow_waypoints` -> `(3.40, 0.80, 1.57)`, `(0.20, 1.40, 3.14)`, `(-1.00, -0.50, -1.57)`):** `SUCCEEDED` (`3/3` completed, `missed=[]`) in `125.43 s` wall / `49.25 s` sim (`avg_rtf=0.3927`), AMCL–Gazebo diff `0.024 m`, min LiDAR scan `0.608 m` (no collision), live camera `11.78 FPS` (`1478` frames), stable RSS (`1834 -> 1845 MB`).
 - **Camera-Disabled Regression (`mode:=navigation use_camera:=false`):** Activated all 7 Nav2 lifecycle nodes, verified `map -> odom -> base_link -> lidar_link` TF chain, `0` camera bridge nodes, `0` ROS camera topics, active `/scan` & `/odom`, and zero RViz GLSL shader errors.
+- **YOLO11n + ByteTrack Perception (`robot_perception`, `imgsz=480`, `half=True`, `cuda:0`):**
+  - **Live Topic Verification:** `/camera/image_raw` QoS matched (`RELIABLE`/`VOLATILE`), `/tracked_objects` (`vision_msgs/msg/Detection2DArray`) and `/yolo/debug_image` (`sensor_msgs/msg/Image`) verified via `ros2 topic info`/`hz`/`echo`.
+  - **Live Gazebo ByteTrack Test (`coco_poster` + robot rotation):** `56/56` non-empty `/tracked_objects` frames with persistent IDs (`1:person` `56/56`, `2:bus` `56/56`, `3:person` `56/56`).
+  - **62 s Concurrent Gazebo (`headless:=true`) + Nav2 (`Goal 1` + `Goal 2`) + Perception Benchmark:** Camera `19.34 FPS` (`RTF=0.6442`), perception output `8.27 FPS` (`513` frames, latest-frame drop preventing queue buildup), `detector_node` `88.4%` CPU / `1440 MB` RSS, GPU `33%` util / `1266/4096 MiB` VRAM (`PyTorch 74/100 MB`), Nav2 `Goal 1` (`14.93 s`, `min_scan=1.029 m`) and `Goal 2` (`36.30 s`, `min_scan=0.647 m`) passed with zero collisions.
